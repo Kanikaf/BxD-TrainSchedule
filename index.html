@@ -55,7 +55,16 @@ label:first-child{margin-top:0}
 .filter-row{display:flex;gap:6px;margin-bottom:8px;flex-wrap:wrap}
 .filter-btn{padding:4px 10px;border:1px solid var(--gray3);border-radius:20px;background:#fff;font-size:12px;cursor:pointer;font-family:inherit;color:var(--text2)}
 .filter-btn.active{border-color:var(--green);color:var(--green);background:var(--green-light);font-weight:600}
-.day-row{display:grid;grid-template-columns:52px minmax(0,1fr) minmax(0,1fr);gap:6px;align-items:center;margin-bottom:8px}
+.day-row{display:grid;grid-template-columns:44px minmax(0,1fr);gap:6px;align-items:stretch;margin-bottom:10px}
+.slots{display:flex;flex-direction:column;gap:6px;min-width:0}
+.slot{display:grid;grid-template-columns:34px minmax(0,1fr);gap:4px;align-items:start}
+.slot-tag{font-size:10px;line-height:1.3;font-weight:700;color:var(--text2);text-align:center;padding-top:8px}
+.slot-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px;min-width:0}
+.pt .tl{font-size:11px;font-weight:700;color:var(--text2);width:40px;text-align:center;padding:7px 4px;line-height:1.3}
+.pt.two td{padding:6px 8px}
+.pt.two tr.r2 td{border-bottom:1px solid var(--gray3)}
+.pt.two tr.r1 td{border-bottom:1px dashed var(--gray2)}
+.pt.two tr:last-child td{border-bottom:none}
 .day-label{font-size:11px;font-weight:700;text-align:center;padding:6px 2px;border-radius:var(--radius-sm);line-height:1.4}
 .d0{background:#e8f4ff;color:#1a5fa8}
 .d1,.d2,.d3,.d4{background:var(--gray2);color:var(--text2)}
@@ -182,6 +191,14 @@ label:first-child{margin-top:0}
     <div id="admin-member-list"></div>
   </div>
   <div class="card">
+    <div class="card-title"><span class="icon ig">🚃</span>1日2便の名称</div>
+    <div style="display:flex;gap:8px;align-items:flex-end">
+      <div style="flex:1"><label>1便目</label><input type="text" id="tl-0" placeholder="例：昼 11:00"></div>
+      <div style="flex:1"><label>2便目</label><input type="text" id="tl-1" placeholder="例：夜 20:00"></div>
+      <button class="btn btn-primary btn-sm" onclick="saveTrainLabels()" style="margin-bottom:1px">保存</button>
+    </div>
+  </div>
+  <div class="card">
     <div class="card-title"><span class="icon ig">➕</span>1名手動追加</div>
     <div style="display:flex;gap:8px;align-items:flex-end">
       <div style="flex:1"><label>名前</label><input type="text" id="add-name" placeholder="プレイヤー名"></div>
@@ -279,6 +296,7 @@ async function syncFromGAS() {
     if (data.vipHistory)       S.vipHistory       = data.vipHistory;
     if (data.vipSkipped)      S.vipSkipped      = data.vipSkipped;
     if (data.excluded)         S.excluded         = data.excluded;
+    if (data.trainLabels)      S.trainLabels      = data.trainLabels;
     localStorage.setItem(SKEY, JSON.stringify(S));
     showSyncStatus('✓ 同期済み');
     renderAdminList();
@@ -305,7 +323,8 @@ async function saveToGAS() {
           conductorHistory: S.conductorHistory,
           vipHistory: S.vipHistory,
           vipSkipped: S.vipSkipped,
-          excluded: S.excluded
+          excluded: S.excluded,
+          trainLabels: S.trainLabels
         }
       })
     });
@@ -329,6 +348,7 @@ function loadS() {
       if (!d.vipHistory) d.vipHistory = {};
       if (!d.vipSkipped) d.vipSkipped = {};
       if (!d.excluded) d.excluded = {};
+      if (!d.trainLabels || (d.trainLabels[0]==='昼' && d.trainLabels[1]==='夜')) d.trainLabels = ['昼 11:00','夜 20:00'];
       return d;
     }
   } catch(e) {}
@@ -336,7 +356,7 @@ function loadS() {
     const ra=RANK_ORDER[a.rank]??9, rb=RANK_ORDER[b.rank]??9;
     return ra!==rb ? ra-rb : a.name.localeCompare(b.name,'ja');
   });
-  return { members: def, rotPos: 0, schedules: {}, previewIdx: 0, conductorHistory: {}, vipHistory: {}, vipSkipped: {}, excluded: {} };
+  return { members: def, rotPos: 0, schedules: {}, previewIdx: 0, conductorHistory: {}, vipHistory: {}, vipSkipped: {}, excluded: {}, trainLabels: ['昼 11:00','夜 20:00'] };
 }
 function save() { try { localStorage.setItem(SKEY, JSON.stringify(S)); } catch(e) {} saveToGAS(); }
 
@@ -369,7 +389,42 @@ function showPage(n) {
   if (n === 'admin') renderAdminList();
 }
 
-// ── schedule ──
+// ── schedule (1日2便: 昼/夜) ──
+const cId = (k,i) => (k ? 'c2_' : 'c_') + i;   // 車掌 id (k=0:1便目, 1:2便目)
+const vId = (k,i) => (k ? 'v2_' : 'v_') + i;   // VIP id
+const gv = id => (document.getElementById(id)?.value || '').trim();
+const DEF_LABELS = ['昼 11:00', '夜 20:00'];
+function trainLabel(k) { return (S.trainLabels && S.trainLabels[k]) || DEF_LABELS[k]; }
+function labelHtml(k) { return trainLabel(k).replace(/[&<>]/g,'').replace(/[ 　]+/,'<br>'); }
+
+// iterate every assignment in saved schedules: fn(name, 'c'|'v', dateStr)
+function eachAssign(fn, skipKey) {
+  Object.entries(S.schedules).forEach(([wk, days]) => {
+    if (wk === skipKey) return;
+    days.forEach((d, i) => {
+      const dd = new Date(wk+'T00:00:00'); dd.setDate(dd.getDate()+i);
+      const ds = iso(dd);
+      [d.conductor, d.conductor2].forEach(n => { if (n) fn(n, 'c', ds); });
+      [d.vip, d.vip2].forEach(n => { if (n) fn(n, 'v', ds); });
+    });
+  });
+}
+
+function readDays(mon) {
+  const days = [];
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(mon); d.setDate(mon.getDate()+i);
+    days.push({ day: DAYS[i], date: fd(d),
+      conductor: gv(cId(0,i)), vip: gv(vId(0,i)),
+      conductor2: gv(cId(1,i)), vip2: gv(vId(1,i)) });
+  }
+  return days;
+}
+function anyFilled() {
+  for (let i = 0; i < 7; i++) for (const k of [0,1]) if (gv(cId(k,i)) || gv(vId(k,i))) return true;
+  return false;
+}
+
 function setNextMonday() {
   autoSaveCurrentWeek(() => {
     const thisMonday = monOf(todayISO());
@@ -386,27 +441,22 @@ function autoSaveCurrentWeek(callback) {
   const ws = document.getElementById('sched-week-start').value;
   if (!ws) { callback(); return; }
   const mon = monOf(ws); const key = iso(mon);
-  // Check if any input has content
-  let hasContent = false;
-  for (let i = 0; i < 7; i++) {
-    const c = document.getElementById('c_'+i)?.value.trim();
-    const v = document.getElementById('v_'+i)?.value.trim();
-    if (c || v) { hasContent = true; break; }
-  }
-  if (!hasContent) { callback(); return; }
-  // Auto-save silently
-  const days = [];
-  for (let i = 0; i < 7; i++) {
-    const c = document.getElementById('c_'+i)?.value.trim()||'';
-    const v = document.getElementById('v_'+i)?.value.trim()||'';
-    const d = new Date(mon); d.setDate(mon.getDate()+i);
-    days.push({ day: DAYS[i], date: fd(d), conductor: c, vip: v });
-  }
-  S.schedules[key] = days;
+  if (!anyFilled()) { callback(); return; }
+  S.schedules[key] = readDays(mon);
   S.previewIdx = Object.keys(S.schedules).sort().indexOf(key);
   save();
   toast('入力内容を自動保存しました ✓');
   callback();
+}
+
+// previous Sunday's conductors of the week before `mon` → [便1, 便2]
+function prevSunConductors(mon) {
+  const ps = new Date(mon); ps.setDate(mon.getDate()-1);
+  const psStr = iso(ps);
+  const sch = S.schedules[iso(weekMonOf(psStr))];
+  if (sch && sch[6] && (sch[6].conductor || sch[6].conductor2)) return [sch[6].conductor||'', sch[6].conductor2||''];
+  const m = Object.entries(S.conductorHistory||{}).filter(([n,d]) => d === psStr).map(x => x[0]);
+  return [m[0]||'', m[1]||''];
 }
 
 function buildDayRows() {
@@ -421,37 +471,31 @@ function buildDayRows() {
     const lbl = document.createElement('div'); lbl.className = 'day-label '+DCLS[i];
     lbl.innerHTML = `${fd(d)}<br>${DAYS[i]}`;
     row.appendChild(lbl);
-    row.appendChild(makeNW('c_'+i, i, 'conductor'));
-    row.appendChild(makeNW('v_'+i, i, 'vip'));
+    const slots = document.createElement('div'); slots.className = 'slots';
+    for (const k of [0,1]) {
+      const s = document.createElement('div'); s.className = 'slot';
+      const tag = document.createElement('div'); tag.className = 'slot-tag'; tag.innerHTML = labelHtml(k);
+      const g = document.createElement('div'); g.className = 'slot-grid';
+      g.appendChild(makeNW(cId(k,i), i, 'conductor', k));
+      g.appendChild(makeNW(vId(k,i), i, 'vip', k));
+      s.appendChild(tag); s.appendChild(g); slots.appendChild(s);
+    }
+    row.appendChild(slots);
     container.appendChild(row);
   }
-  // Pre-fill Monday VIP from previous week's Sunday conductor
-  // (Done after loop so DOM elements exist)
-  const prevSunday = new Date(mon); prevSunday.setDate(mon.getDate() - 1);
-  const prevSundayStr = iso(prevSunday);
-  const prevWeekKey = iso(weekMonOf(prevSundayStr));
-  const prevSchedule = S.schedules[prevWeekKey];
-  let prevSunConductorBD = '';
-  if (prevSchedule && prevSchedule[6]?.conductor) {
-    prevSunConductorBD = prevSchedule[6].conductor;
-  } else if (S.conductorHistory) {
-    const match = Object.entries(S.conductorHistory).find(([name, date]) => date === prevSundayStr);
-    if (match) prevSunConductorBD = match[0];
-  }
-  if (prevSunConductorBD) {
-    // v_0 is now in DOM after the loop above
-    const mondayVip = document.getElementById('v_0');
-    if (mondayVip && !mondayVip.value) {
-      mondayVip.value = prevSunConductorBD;
-      mondayVip.classList.add('af');
-      vipOriginalValue['v_0'] = prevSunConductorBD;
+  // Pre-fill Monday VIPs from previous week's Sunday conductors (same train slot)
+  const ps = prevSunConductors(mon);
+  [0,1].forEach(k => {
+    const el = document.getElementById(vId(k,0));
+    if (ps[k] && el && !el.value) {
+      el.value = ps[k]; el.classList.add('af'); vipOriginalValue[vId(k,0)] = ps[k];
     }
-  }
+  });
 }
 
-function makeNW(id, di, role) {
+function makeNW(id, di, role, slot) {
   const outer = document.createElement('div');
-  outer.style.cssText = 'display:flex;flex-direction:column;gap:3px';
+  outer.style.cssText = 'display:flex;flex-direction:column;gap:3px;min-width:0';
 
   const wrap = document.createElement('div'); wrap.className = 'name-wrap';
   const inp = document.createElement('input');
@@ -459,31 +503,44 @@ function makeNW(id, di, role) {
   inp.placeholder = role === 'conductor' ? '🚂 車掌' : '⭐ VIP';
   inp.autocomplete = 'off';
   const drop = document.createElement('div'); drop.className = 'dropdown'; drop.id = id+'_d';
-  inp.addEventListener('input', () => { inp.classList.remove('af'); openD(id, drop, inp.value, di, role); });
-  inp.addEventListener('focus', () => openD(id, drop, inp.value, di, role));
+  inp.addEventListener('input', () => { inp.classList.remove('af'); openD(id, drop, inp.value, di, role, slot); });
+  inp.addEventListener('focus', () => openD(id, drop, inp.value, di, role, slot));
   inp.addEventListener('blur', () => setTimeout(() => drop.classList.remove('open'), 180));
   wrap.appendChild(inp); wrap.appendChild(drop);
   outer.appendChild(wrap);
 
+  if (role === 'conductor') {
+    const cRow = document.createElement('div');
+    cRow.style.cssText = 'display:flex;gap:3px;flex-wrap:wrap';
+    cRow.id = id + '_btns';
+    const st = 'font-size:10px;padding:3px 5px;border:0.5px solid var(--gray3);border-radius:5px;background:var(--gray1);cursor:pointer;color:var(--text2);white-space:nowrap;flex:1 1 auto';
+    const b1 = document.createElement('button'); b1.textContent = '元に戻す'; b1.style.cssText = st;
+    b1.onclick = () => cycleConductorCandidate(id, di, -1, slot);
+    const b2 = document.createElement('button'); b2.textContent = '次の候補 →'; b2.style.cssText = st;
+    b2.onclick = () => cycleConductorCandidate(id, di, 1, slot);
+    cRow.appendChild(b1); cRow.appendChild(b2);
+    outer.appendChild(cRow);
+  }
+
   if (role === 'vip') {
     const btnRow = document.createElement('div');
-    btnRow.style.cssText = 'display:flex;gap:4px';
+    btnRow.style.cssText = 'display:flex;gap:3px;flex-wrap:wrap';
     btnRow.id = id + '_btns';
 
     const btnPrev = document.createElement('button');
     btnPrev.textContent = '元に戻す';
     btnPrev.title = '自動入力の値に戻す';
-    btnPrev.style.cssText = 'font-size:12px;padding:3px 7px;border:0.5px solid var(--gray3);border-radius:5px;background:var(--gray1);cursor:pointer;color:var(--text2)';
-    btnPrev.onclick = () => cycleVipCandidate(id, di, -1);
+    btnPrev.style.cssText = 'font-size:10px;padding:3px 5px;border:0.5px solid var(--gray3);border-radius:5px;background:var(--gray1);cursor:pointer;color:var(--text2);white-space:nowrap';
+    btnPrev.onclick = () => cycleVipCandidate(id, di, -1, slot);
 
     const btnNext = document.createElement('button');
     btnNext.textContent = '次の候補 →';
-    btnNext.style.cssText = 'font-size:11px;padding:3px 7px;border:0.5px solid var(--gray3);border-radius:5px;background:var(--gray1);cursor:pointer;color:var(--text2);flex:1';
-    btnNext.onclick = () => cycleVipCandidate(id, di, 1);
+    btnNext.style.cssText = 'font-size:11px;padding:3px 6px;border:0.5px solid var(--gray3);border-radius:5px;background:var(--gray1);cursor:pointer;color:var(--text2);flex:1 1 auto;white-space:nowrap';
+    btnNext.onclick = () => cycleVipCandidate(id, di, 1, slot);
 
     const btnNone = document.createElement('button');
     btnNone.textContent = 'なし';
-    btnNone.style.cssText = 'font-size:11px;padding:3px 7px;border:0.5px solid #f09595;border-radius:5px;background:#fdecea;cursor:pointer;color:#a32d2d';
+    btnNone.style.cssText = 'font-size:10px;padding:3px 5px;border:0.5px solid #f09595;border-radius:5px;background:#fdecea;cursor:pointer;color:#a32d2d';
     btnNone.onclick = () => {
       const el = document.getElementById(id);
       if (el) { el.value = ''; el.classList.remove('af'); el.classList.add('changed'); el.dataset.vipNone = '1'; }
@@ -498,204 +555,149 @@ function makeNW(id, di, role) {
   return outer;
 }
 
-function openD(id, drop, q, di, role) {
+function openD(id, drop, q, di, role, slot) {
   if (!S.members.length) { drop.innerHTML = '<div class="di" style="color:var(--text3)">連盟員未登録</div>'; drop.classList.add('open'); return; }
   const ql = q.trim().toLowerCase();
   const fil = S.members.filter(m => !ql || m.name.toLowerCase().includes(ql) || m.rank.toLowerCase().includes(ql));
   drop.innerHTML = fil.map(m =>
-    `<div class="di" onmousedown="selN('${id}',${di},'${role}','${m.name.replace(/'/g,"\\'")}',event)">
+    `<div class="di" onmousedown="selN('${id}',${di},'${role}',${slot},'${m.name.replace(/'/g,"\\'")}',event)">
       <span class="rank rank-${m.rank}">${m.rank}</span><span>${m.name}</span>
     </div>`
   ).join('');
   drop.classList.toggle('open', fil.length > 0 || !ql);
 }
 
-function selN(id, di, role, name, ev) {
+function selN(id, di, role, slot, name, ev) {
   ev.preventDefault();
   const el = document.getElementById(id); el.value = name; el.classList.remove('af');
   document.getElementById(id+'_d').classList.remove('open');
-  if (role === 'conductor') {
-    // Always update next day's VIP (overwrite)
-    if (di < 6) {
-      const nv = document.getElementById('v_'+(di+1));
-      if (nv) { nv.value = name; nv.classList.remove('af'); }
-    }
-    // If Sunday (di=6), update next week's Monday VIP if that week is open
-    if (di === 6) {
-      const mondayVip = document.getElementById('v_0');
-      // Only update if same week context doesn't apply — handled by buildDayRows
-    }
+  if (role === 'conductor' && di < 6) {
+    // 車掌を選ぶと、翌日の同じ便のVIPに自動セット
+    const nv = document.getElementById(vId(slot, di+1));
+    if (nv) { nv.value = name; nv.classList.remove('af'); }
   }
 }
 
-
-
-// Get the most recent date a person was assigned (conductor OR vip)
-function getLastAssigned(name) {
-  const todayStr = todayISO();
-  let best = '';
-  if (S.conductorHistory && S.conductorHistory[name]) best = S.conductorHistory[name];
-  if (S.vipHistory && S.vipHistory[name] && S.vipHistory[name] > best) best = S.vipHistory[name];
-  // Also check schedules (past only)
-  Object.entries(S.schedules).forEach(([wk, days]) => {
-    days.forEach((d, i) => {
-      const dd = new Date(wk+'T00:00:00'); dd.setDate(dd.getDate()+i);
-      const ds = iso(dd);
-      if (ds > todayStr) return;
-      if (d.conductor === name && ds > best) best = ds;
-      if (d.vip === name && ds > best) best = ds;
-    });
-  });
-  return best;
-}
-
-// Get active member count (excluding excluded)
 function activeCount() {
   return S.members.filter(m => !S.excluded || !S.excluded[m.name]).length;
 }
 
-// VIP eligibility: always true (sorted by elapsed days, no hard cycle cutoff)
-// This allows natural rotation without blocking everyone
-function vipEligible(name) {
-  return true;
+const BIG = 1e9;
+function elapsedDays(ds) {
+  return ds ? Math.floor((new Date() - new Date(ds+'T00:00:00'))/86400000) : BIG;
 }
 
-// VIP candidate cycling
-function getVipCandidates(di) {
+// VIP candidates for one VIP field (id = its element id), ordered
+function getVipCandidates(di, slot, selfId) {
   const ws = document.getElementById('sched-week-start').value;
-  const todayStr = todayISO();
-  const now = new Date();
+  const mon = ws ? monOf(ws) : null;
 
-  // Build last VIP date per member
   const lastVip = {};
-  if (S.vipHistory) Object.entries(S.vipHistory).forEach(([n,d]) => lastVip[n] = d);
-  Object.entries(S.schedules).forEach(([wk, days]) => {
-    days.forEach((d, i) => {
-      if (d.vip && d.vip !== '') {
-        const dd = new Date(wk+'T00:00:00'); dd.setDate(dd.getDate()+i);
-        const ds = iso(dd);
-        if (ds <= todayStr && (!lastVip[d.vip] || ds > lastVip[d.vip])) lastVip[d.vip] = ds;
-      }
-    });
-  });
+  Object.entries(S.vipHistory||{}).forEach(([n,d]) => lastVip[n] = d);
+  eachAssign((n, r, ds) => { if (r === 'v' && (!lastVip[n] || ds > lastVip[n])) lastVip[n] = ds; });
 
-  // Get this week's conductors to exclude
-  const thisWeekConductors = new Set();
-  if (ws) {
-    const mon = monOf(ws);
-    const key = iso(mon);
-    const thisSched = S.schedules[key];
-    if (thisSched) {
-      thisSched.forEach(d => { if (d.conductor) thisWeekConductors.add(d.conductor); });
-    }
-    // Also read from current input fields
-    for (let i = 0; i < 7; i++) {
-      const c = document.getElementById('c_'+i)?.value.trim();
-      if (c) thisWeekConductors.add(c);
-    }
+  const todayCs = [gv(cId(0,di)), gv(cId(1,di))].filter(Boolean);
+  // VIPs already used in other cells this week
+  const assigned = new Set();
+  for (let j = 0; j < 7; j++) for (const k of [0,1]) {
+    const id = vId(k,j);
+    if (id === selfId) continue;
+    const v = gv(id); if (v) assigned.add(v);
   }
-
-  // Priority 1: yesterday's conductor (normal rule)
-  const prevConductor = di > 0 ? document.getElementById('c_'+(di-1))?.value.trim() : '';
-
-  // Collect already-assigned VIPs in current input fields (before this day)
-  const assignedVipsInUI = new Set();
-  for (let j = 0; j < di; j++) {
-    const vv = document.getElementById('v_'+j)?.value.trim();
-    if (vv) assignedVipsInUI.add(vv);
-  }
-  const todayC = document.getElementById('c_'+di)?.value.trim()||'';
-
-  // Eligible: not excluded, not same-day conductor, not already VIP this week, vipEligible
-  // NOTE: being this week's conductor is OK for VIP (prev conductor → next day VIP is the rule)
   const eligible = S.members.filter(m =>
     (!S.excluded || !S.excluded[m.name]) &&
-    m.name !== todayC &&
-    !assignedVipsInUI.has(m.name) &&
-    vipEligible(m.name)
-  );
+    !todayCs.includes(m.name) &&
+    !assigned.has(m.name));
 
-  // Build lastVip3 for sorting
-  const lastVip3 = {};
-  if (S.vipHistory) Object.entries(S.vipHistory).forEach(([n,d]) => lastVip3[n] = d);
-  Object.entries(S.schedules).forEach(([wk, days]) => {
-    days.forEach((d, i) => {
-      if (d.vip) {
-        const dd = new Date(wk+'T00:00:00'); dd.setDate(dd.getDate()+i);
-        const ds = iso(dd);
-        if (!lastVip3[d.vip] || ds > lastVip3[d.vip]) lastVip3[d.vip] = ds;
-      }
-    });
-  });
-  // Sort by last VIP date elapsed descending (never = Infinity)
-  const sorted = [...eligible].sort((a, b) => {
-    const da = lastVip3[a.name] ? Math.floor((now - new Date(lastVip3[a.name]+'T00:00:00'))/86400000) : Infinity;
-    const db = lastVip3[b.name] ? Math.floor((now - new Date(lastVip3[b.name]+'T00:00:00'))/86400000) : Infinity;
-    return db - da;
-  }).map(m => m.name);
+  const sorted = [...eligible].sort((a,b) => elapsedDays(lastVip[b.name]) - elapsedDays(lastVip[a.name])).map(m => m.name);
 
-  // Put prev conductor first ONLY if not recently VIP
-  const now3 = new Date();
-  const prevVipRecent = prevConductor && lastVip3[prevConductor] &&
-    Math.floor((now3 - new Date(lastVip3[prevConductor]+'T00:00:00')) / 86400000) < activeCount();
-
-  if (prevConductor && !prevVipRecent && eligible.find(m => m.name === prevConductor)) {
-    const rest = sorted.filter(n => n !== prevConductor);
-    return [prevConductor, ...rest];
+  const prevConductor = di > 0 ? gv(cId(slot, di-1)) : (mon ? prevSunConductors(mon)[slot] : '');
+  const recentLimit = Math.max(1, Math.floor(activeCount()/2));
+  const prevRecent = prevConductor && lastVip[prevConductor] && elapsedDays(lastVip[prevConductor]) < recentLimit;
+  if (prevConductor && !prevRecent && sorted.includes(prevConductor)) {
+    return [prevConductor, ...sorted.filter(n => n !== prevConductor)];
   }
   return sorted;
 }
 
-// Track original (auto-filled) value and current candidate index per VIP field
+const condOriginalValue = {};
+const condCandidateIdx = {};
+
+// conductor candidates (longest since last conductor duty first)
+function getConductorCandidates(di, slot, selfId) {
+  const ws = document.getElementById('sched-week-start').value;
+  const key = ws ? iso(monOf(ws)) : '';
+  const lastDate = {};
+  Object.entries(S.conductorHistory||{}).forEach(([n,d]) => lastDate[n] = d);
+  eachAssign((n, r, ds) => { if (r === 'c' && (!lastDate[n] || ds > lastDate[n])) lastDate[n] = ds; }, key);
+  const used = new Set();
+  for (let j = 0; j < 7; j++) for (const k of [0,1]) {
+    const id = cId(k,j); if (id === selfId) continue;
+    const v = gv(id); if (v) used.add(v);
+  }
+  [gv(vId(0,di)), gv(vId(1,di))].forEach(v => { if (v) used.add(v); });
+  return S.members.filter(m => (!S.excluded || !S.excluded[m.name]) && !used.has(m.name))
+    .sort((a,b) => elapsedDays(lastDate[b.name]) - elapsedDays(lastDate[a.name])).map(m => m.name);
+}
+
+function cycleConductorCandidate(id, di, dir, slot) {
+  const el = document.getElementById(id); if (!el) return;
+  const nv = di < 6 ? document.getElementById(vId(slot, di+1)) : null;
+  if (condOriginalValue[id] === undefined) condOriginalValue[id] = el.value.trim();
+  const orig = condOriginalValue[id];
+  let name;
+  if (dir === -1) {
+    name = orig; delete condCandidateIdx[id];
+    el.classList.remove('changed'); el.classList.toggle('af', !!orig);
+  } else {
+    const cands = getConductorCandidates(di, slot, id);
+    if (!cands.length) { toast('候補がいません'); return; }
+    let idx = condCandidateIdx[id] ?? cands.indexOf(el.value.trim());
+    idx = ((idx < 0 ? -1 : idx) + 1) % cands.length;
+    condCandidateIdx[id] = idx;
+    name = cands[idx];
+    el.classList.remove('af'); el.classList.add('changed');
+  }
+  const prev = el.value.trim();
+  el.value = name;
+  // next day's VIP (same train) follows the conductor
+  if (nv && (nv.value.trim() === prev || !nv.value.trim() || dir === -1 || nv.classList.contains('changed') === false)) {
+    nv.value = name; nv.classList.remove('af'); nv.classList.toggle('changed', name !== orig);
+    nv.dataset.vipNone = '';
+  }
+}
+
 const vipOriginalValue = {};
 const vipCandidateIdx = {};
 
-function cycleVipCandidate(id, di, dir) {
+function cycleVipCandidate(id, di, dir, slot) {
   const el = document.getElementById(id);
   if (!el) return;
 
-  // dir === -1 means "元に戻す" → restore original auto-filled value
-  if (dir === -1) {
+  if (dir === -1) {            // 元に戻す
     const orig = vipOriginalValue[id] ?? '';
-    // Clear vipSkipped flag since we're restoring original
-    if (orig && S.vipSkipped && S.vipSkipped[orig]) {
-      delete S.vipSkipped[orig];
-    }
+    if (orig && S.vipSkipped && S.vipSkipped[orig]) delete S.vipSkipped[orig];
     el.value = orig;
+    el.dataset.vipNone = '';
     el.classList.remove('changed');
     el.classList.toggle('af', !!orig);
     delete vipCandidateIdx[id];
     return;
   }
 
-  // Save original value on first use
-  if (vipOriginalValue[id] === undefined) {
-    vipOriginalValue[id] = el.value;
-  }
-  // Mark original VIP as skipped (they were the auto-assigned conductor-based VIP)
+  if (vipOriginalValue[id] === undefined) vipOriginalValue[id] = el.value;
   const origVip = vipOriginalValue[id];
-  if (origVip && origVip !== '') {
+  if (origVip) {
     if (!S.vipSkipped) S.vipSkipped = {};
     S.vipSkipped[origVip] = true;
   }
   el.dataset.vipNone = '';
 
-  // Get candidates excluding already-assigned VIPs in other rows
-  const assignedElsewhere = new Set();
-  for (let j = 0; j < 7; j++) {
-    if (j === di) continue;
-    const vv = document.getElementById('v_'+j)?.value.trim();
-    if (vv) assignedElsewhere.add(vv);
-  }
-
-  const allCandidates = getVipCandidates(di);
-  const candidates = allCandidates.filter(n => !assignedElsewhere.has(n));
+  const candidates = getVipCandidates(di, slot, id);
   if (!candidates.length) { el.value = ''; return; }
 
-  const current = el.value;
-  let idx = vipCandidateIdx[id] ?? candidates.indexOf(current);
+  let idx = vipCandidateIdx[id] ?? candidates.indexOf(el.value.trim());
   if (idx < 0) idx = -1;
-
   idx = (idx + 1) % candidates.length;
   vipCandidateIdx[id] = idx;
   el.value = candidates[idx];
@@ -703,168 +705,96 @@ function cycleVipCandidate(id, di, dir) {
   el.classList.add('changed');
 }
 
-// Reset stored originals when autoFill runs
 function resetVipOriginals() {
+  Object.keys(condOriginalValue).forEach(k => delete condOriginalValue[k]);
+  Object.keys(condCandidateIdx).forEach(k => delete condCandidateIdx[k]);
   Object.keys(vipOriginalValue).forEach(k => delete vipOriginalValue[k]);
   Object.keys(vipCandidateIdx).forEach(k => delete vipCandidateIdx[k]);
+}
+
+// Pure planner (also used for testing): returns {c:[[a,b]×7], v:[[a,b]×7]}
+function planWeek(mon, key) {
+  const lastDate = {}, lastVipDate = {};
+  Object.entries(S.conductorHistory||{}).forEach(([n,d]) => lastDate[n] = d);
+  Object.entries(S.vipHistory||{}).forEach(([n,d]) => lastVipDate[n] = d);
+  eachAssign((n, r, ds) => {
+    const t = r === 'c' ? lastDate : lastVipDate;
+    if (!t[n] || ds > t[n]) t[n] = ds;
+  }, key);
+
+  const isEx = n => S.excluded && S.excluded[n];
+  const sorted = S.members.filter(m => !isEx(m.name))
+    .sort((a,b) => elapsedDays(lastDate[b.name]) - elapsedDays(lastDate[a.name]))
+    .map(m => m.name);
+  const ps = prevSunConductors(mon);
+
+  const c = [], v = [];
+  const assignedVips = new Set();
+  const vipAvail = (n, cs) => n && !isEx(n) && !assignedVips.has(n) && !cs.includes(n);
+  // fallback VIP: avoid people who are conductors this week (they become VIP via the base rule)
+  const weekC = new Set(sorted.slice(0, 14));
+  const bestVip = cs => {
+    const pool = S.members.map(m => m.name).filter(n => vipAvail(n, cs));
+    const pref = pool.filter(n => !weekC.has(n));
+    return (pref.length ? pref : pool)
+      .sort((a,b) => elapsedDays(lastVipDate[b]) - elapsedDays(lastVipDate[a]))[0] || '';
+  };
+
+  for (let i = 0; i < 7; i++) {
+    const cs = [sorted[2*i]||'', sorted[2*i+1]||''];
+    c.push(cs);
+    const vs = ['', ''];
+    for (const k of [0,1]) {
+      const prevC = i === 0 ? ps[k] : c[i-1][k];
+      const skipped = i > 0 && prevC && S.vipSkipped && S.vipSkipped[prevC];
+      let name = '';
+      if (prevC && vipAvail(prevC, cs) && !skipped) {
+        name = prevC;
+      } else {
+        name = bestVip(cs);
+        if (skipped) delete S.vipSkipped[prevC];   // skip only once, then back to base rule
+      }
+      if (name) assignedVips.add(name);
+      vs[k] = name;
+    }
+    v.push(vs);
+  }
+  return { c, v };
 }
 
 function autoFill() {
   if (!S.members.length) { toast('連盟員を登録してください'); return; }
   const ws = document.getElementById('sched-week-start').value;
   if (!ws) { toast('開始日を選んでください'); return; }
-  // Conductor lastDate: conductor history only (independent from VIP)
-  const lastDate = {};
-  if (S.conductorHistory) Object.entries(S.conductorHistory).forEach(([n,d]) => lastDate[n] = d);
-  // Include ALL scheduled conductor dates (past and future)
-  Object.entries(S.schedules).forEach(([wk, days]) => {
-    days.forEach((d, i) => {
-      if (d.conductor) {
-        const dd = new Date(wk+'T00:00:00'); dd.setDate(dd.getDate()+i);
-        const ds = iso(dd);
-        if (!lastDate[d.conductor] || ds > lastDate[d.conductor])
-          lastDate[d.conductor] = ds;
-      }
-    });
-  });
-
-  // VIP lastDate: vip history only (independent from conductor)
-  const lastVipDate = {};
-  if (S.vipHistory) Object.entries(S.vipHistory).forEach(([n,d]) => lastVipDate[n] = d);
-  // Include ALL scheduled VIP dates (past and future)
-  Object.entries(S.schedules).forEach(([wk, days]) => {
-    days.forEach((d, i) => {
-      if (d.vip) {
-        const dd = new Date(wk+'T00:00:00'); dd.setDate(dd.getDate()+i);
-        const ds = iso(dd);
-        if (!lastVipDate[d.vip] || ds > lastVipDate[d.vip])
-          lastVipDate[d.vip] = ds;
-      }
-    });
-  });
-  const now = new Date();
-  // Conductor: sort by last assignment elapsed days (longest first), exclude excluded members
-  const eligible = S.members.filter(m => !S.excluded || !S.excluded[m.name]);
-  const sorted = [...eligible].sort((a, b) => {
-    const da = lastDate[a.name] ? Math.floor((now - new Date(lastDate[a.name]+'T00:00:00'))/86400000) : Infinity;
-    const db = lastDate[b.name] ? Math.floor((now - new Date(lastDate[b.name]+'T00:00:00'))/86400000) : Infinity;
-    return db - da;
-  });
-  // Get prev week's Sunday conductor for Monday VIP
-  const ws2 = document.getElementById('sched-week-start').value;
-  let prevSunConductor = '';
-  if (ws2) {
-    const mon2 = monOf(ws2);
-    const prevSun2 = new Date(mon2); prevSun2.setDate(mon2.getDate()-1);
-    const prevSunStr2 = iso(prevSun2);
-    const prevKey = iso(weekMonOf(prevSunStr2));
-    const prevSched = S.schedules[prevKey];
-    if (prevSched && prevSched[6]?.conductor) {
-      prevSunConductor = prevSched[6].conductor;
-    } else if (S.conductorHistory) {
-      // Fallback: check conductorHistory for prev Sunday
-      const match = Object.entries(S.conductorHistory).find(([name, date]) => date === prevSunStr2);
-      if (match) prevSunConductor = match[0];
-    }
+  const mon = monOf(ws);
+  const plan = planWeek(mon, iso(mon));
+  for (let i = 0; i < 7; i++) for (const k of [0,1]) {
+    const c = document.getElementById(cId(k,i)); const v = document.getElementById(vId(k,i));
+    if (c) { c.value = plan.c[i][k]; c.classList.remove('changed'); c.classList.toggle('af', !!plan.c[i][k]); }
+    if (v) { v.value = plan.v[i][k]; v.dataset.vipNone = ''; v.classList.remove('changed'); v.classList.toggle('af', !!plan.v[i][k]); }
   }
-
-  // This week's conductors (cannot be VIP same week)
-  const thisWeekC = new Set(sorted.slice(0,7).map(m => m?.name).filter(Boolean));
-  const assignedVips = new Set(); // track VIPs already used this week
-
-  // VIP availability check: not excluded, not same-day conductor, not already VIP this week
-  const vipAvail = (name, todayConductor) => {
-    if (!name) return false;
-    if (S.excluded && S.excluded[name]) return false;
-    if (assignedVips.has(name)) return false;
-    if (name === todayConductor) return false;
-    return true;
-  };
-
-  const now2 = new Date();
-
-  const getBestVip = (todayConductor) => {
-    return S.members
-      .filter(m => vipAvail(m.name, todayConductor))
-      .sort((a,b) => {
-        const da = lastVipDate[a.name] ? Math.floor((now2-new Date(lastVipDate[a.name]+'T00:00:00'))/86400000) : Infinity;
-        const db = lastVipDate[b.name] ? Math.floor((now2-new Date(lastVipDate[b.name]+'T00:00:00'))/86400000) : Infinity;
-        return db-da;
-      })[0]?.name || '';
-  };
-
-  // Clear all fields first for clean recalculation
-  for (let i = 0; i < 7; i++) {
-    const c = document.getElementById('c_'+i); const v = document.getElementById('v_'+i);
-    if (c) { c.value = ''; c.classList.remove('af','changed'); }
-    if (v) { v.value = ''; v.classList.remove('af','changed'); }
-  }
-
-  // Monday VIP from prev week Sunday (set before conductor loop)
-  if (prevSunConductor) {
-    const mondayVip = document.getElementById('v_0');
-    if (mondayVip) {
-      mondayVip.value = prevSunConductor;
-      mondayVip.classList.add('af');
-      assignedVips.add(prevSunConductor);
-    }
-  }
-
-  for (let i = 0; i < 7; i++) {
-    const c = document.getElementById('c_'+i); const v = document.getElementById('v_'+i);
-    if (c) { c.value = sorted[i]?.name||''; c.classList.add('af'); }
-    if (v) {
-      if (i === 0 && v.value.trim()) continue; // Monday VIP already set above
-      const todayConductor = sorted[i]?.name||'';
-      // Use actual field value for prev conductor (not sorted[i-1] which may differ)
-      const prevCEl = i===0 ? null : document.getElementById('c_'+(i-1));
-      const prevC = i===0 ? prevSunConductor : (prevCEl?.value.trim()||'');
-      let vipName = '';
-
-      // Normal rule: prev conductor → today's VIP
-      // Exception: if prevC has vipSkipped flag, skip and use fallback
-      const prevCSkipped = prevC && S.vipSkipped && S.vipSkipped[prevC];
-      
-      if (prevC && vipAvail(prevC, todayConductor) && !prevCSkipped) {
-        vipName = prevC;
-      } else {
-        // Fallback: VIP history order (longest since last VIP)
-        vipName = getBestVip(todayConductor);
-        // Clear vipSkipped flag for prevC since we've now skipped once
-        if (prevCSkipped && S.vipSkipped) {
-          delete S.vipSkipped[prevC];
-        }
-      }
-      if (vipName) assignedVips.add(vipName);
-      v.value = vipName; v.classList.toggle('af', !!vipName);
-    }
-  }
-  // Save auto-filled values as originals for 元に戻す
-  for (let i = 0; i < 7; i++) {
-    const vid = 'v_'+i;
-    const vEl = document.getElementById(vid);
-    if (vEl) vipOriginalValue[vid] = vEl.value;
-    delete vipCandidateIdx[vid];
+  resetVipOriginals();
+  for (let i = 0; i < 7; i++) for (const k of [0,1]) {
+    const id = vId(k,i); const el = document.getElementById(id);
+    if (el) vipOriginalValue[id] = el.value;
   }
   updateRotStatus();
   toast('自動入力完了 ✓ 間が空いている順に並べました');
 }
 
 function clearDayRows() {
-  for (let i = 0; i < 7; i++) {
-    const c = document.getElementById('c_'+i);
-    const v = document.getElementById('v_'+i);
-    if (c) { c.value = ''; c.classList.remove('af'); }
-    if (v) { v.value = ''; v.classList.remove('af'); }
+  for (let i = 0; i < 7; i++) for (const k of [0,1]) {
+    const c = document.getElementById(cId(k,i));
+    const v = document.getElementById(vId(k,i));
+    if (c) { c.value = ''; c.classList.remove('af','changed'); }
+    if (v) { v.value = ''; v.classList.remove('af','changed'); v.dataset.vipNone = ''; }
   }
   toast('クリアしました');
 }
 
 function updateRotStatus() {
   const area = document.getElementById('rot-status');
-  if (!area || !S.members.length) { if(area) area.innerHTML=''; return; }
-  const pos = S.rotPos % S.members.length;
-  area.innerHTML = `<div class="rot-ind">🔄 <div>次の割り当て候補：<strong>${S.members[pos]?.name||'—'}</strong>（${pos+1}番目 / 全${S.members.length}名）</div></div>`;
+  if (area) area.innerHTML = '';
 }
 
 function loadExistingSchedule() {
@@ -873,11 +803,9 @@ function loadExistingSchedule() {
   const key = iso(mon);
   const existing = S.schedules[key];
 
-  // Past saved week = week ended before today
   const weekEnd = new Date(mon); weekEnd.setDate(mon.getDate()+6);
   const isPastSaved = existing && iso(weekEnd) < todayISO();
 
-  // Show/hide controls
   const autoBtn = document.querySelector('[onclick="autoFill()"]');
   const clearBtn = document.querySelector('[onclick="clearDayRows()"]');
   const saveBtn = document.querySelector('[onclick="saveSchedule()"]');
@@ -905,52 +833,55 @@ function loadExistingSchedule() {
 
   if (!existing) return;
   existing.forEach((d, i) => {
-    const c = document.getElementById('c_'+i); const v = document.getElementById('v_'+i);
-    if (c) {
-      if (d.conductor) c.value = d.conductor;
-      c.classList.remove('af');
-      if (isPastSaved) c.classList.add('readonly'); else c.classList.remove('readonly');
+    const vals = { c: [d.conductor, d.conductor2], v: [d.vip, d.vip2] };
+    for (const k of [0,1]) {
+      const c = document.getElementById(cId(k,i)); const v = document.getElementById(vId(k,i));
+      if (c) {
+        if (vals.c[k]) c.value = vals.c[k];
+        c.classList.remove('af');
+        c.classList.toggle('readonly', !!isPastSaved);
+      }
+      if (v) {
+        if (vals.v[k]) v.value = vals.v[k];
+        v.classList.remove('af');
+        v.classList.toggle('readonly', !!isPastSaved);
+      }
+      [cId(k,i), vId(k,i)].forEach(x => { const btns = document.getElementById(x+'_btns'); if (btns) btns.style.display = isPastSaved ? 'none' : 'flex'; });
     }
-    if (v) {
-      if (d.vip) v.value = d.vip;
-      v.classList.remove('af');
-      if (isPastSaved) v.classList.add('readonly'); else v.classList.remove('readonly');
-    }
-    const btns = document.getElementById('v_'+i+'_btns');
-    if (btns) btns.style.display = isPastSaved ? 'none' : 'flex';
   });
 }
 
 function saveSchedule() {
   const ws = document.getElementById('sched-week-start').value; if (!ws) return toast('開始日を選んでください');
   const mon = monOf(ws); const key = iso(mon);
-  const days = []; let any = false;
-  for (let i = 0; i < 7; i++) {
-    const c = document.getElementById('c_'+i)?.value.trim()||'';
-    const v = document.getElementById('v_'+i)?.value.trim()||'';
-    const d = new Date(mon); d.setDate(mon.getDate()+i);
-    days.push({ day: DAYS[i], date: fd(d), conductor: c, vip: v });
-    if (c || v) any = true;
-  }
-  // Allow saving empty schedule (to clear a week)
+  const days = readDays(mon);
   S.schedules[key] = days;
-  // Record vipHistory for all dates (including future scheduled VIPs)
-  // This ensures next week's autoFill knows who recently had VIP
-  days.forEach(d => {
-    if (d.vip && d.vip !== '') {
-      const dayIdx = DAYS.indexOf(d.day);
-      const dd = new Date(key+'T00:00:00'); dd.setDate(dd.getDate()+dayIdx);
-      const ds = iso(dd);
-      if (!S.vipHistory) S.vipHistory = {};
-      if (!S.vipHistory[d.vip] || ds > S.vipHistory[d.vip]) S.vipHistory[d.vip] = ds;
-    }
+  if (!S.vipHistory) S.vipHistory = {};
+  days.forEach((d, i) => {
+    const ds = dateStrOfKey(key, i);
+    [d.vip, d.vip2].forEach(n => {
+      if (n && (!S.vipHistory[n] || ds > S.vipHistory[n])) S.vipHistory[n] = ds;
+    });
   });
   S.previewIdx = Object.keys(S.schedules).sort().indexOf(key);
   save(); updateRotStatus(); toast('保存しました ✓');
   setTimeout(() => showPage('preview'), 400);
 }
+function dateStrOfKey(key, i) { const d = new Date(key+'T00:00:00'); d.setDate(d.getDate()+i); return iso(d); }
 
 // ── preview ──
+function weekTable(days) {
+  const two = days.some(d => d.conductor2 || d.vip2);
+  const cell = (n, cls) => `<td class="${n?cls:'ec'}">${n||'—'}</td>`;
+  const body = days.map(d => {
+    if (!two) return `<tr><td class="dc">${d.day} ${d.date}</td>${cell(d.conductor,'cc')}${cell(d.vip,'vc')}</tr>`;
+    return `<tr class="r1"><td class="dc" rowspan="2">${d.day}<br>${d.date}</td><td class="tl">${labelHtml(0)}</td>${cell(d.conductor,'cc')}${cell(d.vip,'vc')}</tr>
+            <tr class="r2"><td class="tl">${labelHtml(1)}</td>${cell(d.conductor2,'cc')}${cell(d.vip2,'vc')}</tr>`;
+  }).join('');
+  const head = two ? '<th>曜日</th><th>便</th><th>🚂 車掌</th><th>⭐ VIP</th>' : '<th>曜日</th><th>🚂 車掌</th><th>⭐ VIP</th>';
+  return `<table class="pt${two?' two':''}"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+}
+
 function renderPreview() {
   const keys = Object.keys(S.schedules).sort();
   const area = document.getElementById('preview-area'); const lbl = document.getElementById('prev-lbl');
@@ -962,12 +893,7 @@ function renderPreview() {
   area.innerHTML = `<div class="prev-wrap">
     <div class="prev-head"><h2>🚂 BxD 週間スケジュール</h2>
     <p>${st.getMonth()+1}月${st.getDate()}日（月）〜 ${en.getMonth()+1}月${en.getDate()}日（日）</p></div>
-    <table class="pt"><thead><tr><th>曜日</th><th>🚂 車掌</th><th>⭐ VIP</th></tr></thead>
-    <tbody>${days.map(d=>`<tr>
-      <td class="dc">${d.day} ${d.date}</td>
-      <td class="${d.conductor?'cc':'ec'}">${d.conductor||'—'}</td>
-      <td class="${d.vip?'vc':'ec'}">${d.vip||'—'}</td>
-    </tr>`).join('')}</tbody></table>
+    ${weekTable(days)}
     <div class="prev-foot">BxD / Zone 720 — Last War</div>
   </div>`;
 }
@@ -984,7 +910,7 @@ function renderHistory() {
   if (!keys.length) { list.innerHTML = '<div class="empty">履歴がありません</div>'; return; }
   list.innerHTML = keys.map(key => {
     const en = new Date(key+'T00:00:00'); en.setDate(en.getDate()+6);
-    const cnt = S.schedules[key].filter(d => d.conductor||d.vip).length;
+    const cnt = S.schedules[key].filter(d => d.conductor||d.vip||d.conductor2||d.vip2).length;
     return `<div class="hi">
       <div><div class="hw">${new Date(key+'T00:00:00').getMonth()+1}/${new Date(key+'T00:00:00').getDate()}（月）〜${en.getMonth()+1}/${en.getDate()}（日）</div>
       <div class="hs">${cnt}日間の記録</div></div>
@@ -1000,12 +926,7 @@ function showHD(key) {
   document.getElementById('history-detail').innerHTML = `<div class="prev-wrap">
     <div class="prev-head"><h2>🚂 BxD 週間スケジュール</h2>
     <p>${new Date(key+'T00:00:00').getMonth()+1}月${new Date(key+'T00:00:00').getDate()}日（月）〜 ${en.getMonth()+1}月${en.getDate()}日（日）</p></div>
-    <table class="pt"><thead><tr><th>曜日</th><th>🚂 車掌</th><th>⭐ VIP</th></tr></thead>
-    <tbody>${days.map(d=>`<tr>
-      <td class="dc">${d.day} ${d.date}</td>
-      <td class="${d.conductor?'cc':'ec'}">${d.conductor||'—'}</td>
-      <td class="${d.vip?'vc':'ec'}">${d.vip||'—'}</td>
-    </tr>`).join('')}</tbody></table>
+    ${weekTable(days)}
   </div>`;
 }
 function delW(key) {
@@ -1028,7 +949,7 @@ function getLastDate(name) {
   if (S.conductorHistory && S.conductorHistory[name]) best = S.conductorHistory[name];
   Object.entries(S.schedules).forEach(([wk, days]) => {
     days.forEach((d, i) => {
-      if (d.conductor === name) {
+      if (d.conductor === name || d.conductor2 === name) {
         const dd = new Date(wk+'T00:00:00'); dd.setDate(dd.getDate()+i);
         const ds = iso(dd);
         // Only count dates that have already passed (today or earlier)
@@ -1044,7 +965,18 @@ function daysSince(dateStr) {
   return Math.floor((new Date() - new Date(dateStr+'T00:00:00')) / 86400000);
 }
 
+function saveTrainLabels() {
+  const a = document.getElementById('tl-0').value.trim() || DEF_LABELS[0];
+  const b = document.getElementById('tl-1').value.trim() || DEF_LABELS[1];
+  S.trainLabels = [a, b]; save();
+  buildDayRows(); loadExistingSchedule(); renderPreview();
+  toast('便の名称を保存しました ✓');
+}
+
 function renderAdminList() {
+  const t0 = document.getElementById('tl-0'), t1 = document.getElementById('tl-1');
+  if (t0 && document.activeElement !== t0) t0.value = trainLabel(0);
+  if (t1 && document.activeElement !== t1) t1.value = trainLabel(1);
   const fil = adminRankFilter==='all' ? S.members : S.members.filter(m => m.rank===adminRankFilter);
   document.getElementById('admin-member-count').textContent = `(${S.members.length}名)`;
   const list = document.getElementById('admin-member-list');
@@ -1100,6 +1032,7 @@ function editName(oldName) {
     S.conductorHistory[newName] = S.conductorHistory[oldName];
     delete S.conductorHistory[oldName];
   }
+  ['vipHistory','vipSkipped'].forEach(k => { if (S[k] && S[k][oldName] !== undefined) { S[k][newName] = S[k][oldName]; delete S[k][oldName]; } });
   // Update excluded
   if (S.excluded && S.excluded[oldName] !== undefined) {
     S.excluded[newName] = S.excluded[oldName];
@@ -1110,6 +1043,8 @@ function editName(oldName) {
     days.forEach(d => {
       if (d.conductor === oldName) d.conductor = newName;
       if (d.vip === oldName) d.vip = newName;
+      if (d.conductor2 === oldName) d.conductor2 = newName;
+      if (d.vip2 === oldName) d.vip2 = newName;
     });
   });
   save();
@@ -1322,7 +1257,7 @@ document.addEventListener('DOMContentLoaded', function() {
 <button class="help-btn" onclick="toggleHelp(event)">？</button>
 <script>
 // ── help ──
-const HELP_CONTENT = {"schedule": "<h3>📅 スケジュールタブの使い方</h3>\n<ol>\n<li>毎週日〜土のどこかで来週分を作成する</li>\n<li>「来週」ボタンで来週の月曜日を自動セット</li>\n<li>「🔄 自動入力」で前回任命からの経過日数が長い順に7名が自動でセット</li>\n<li>変更したい日は名前欄をタップ→検索して上書き（車掌を変えると翌日VIPも自動更新）</li>\n<li>日曜の車掌は翌週月曜のVIPに自動引き継ぎ</li>\n<li>「保存して案内表示へ」で完了 → 案内表示タブでスクショして共有</li>\n</ol>\n<div class=\"warn\">⚠️ 予定を入力する場所はここ。メモインポートは過去の実績のみ受け付けます。</div>", "preview": "<h3>📸 案内表示タブの使い方</h3>\n<ol>\n<li>この画面をスクリーンショットして連盟チャットへ共有</li>\n<li>‹ › ボタンで過去・未来の週を切り替え</li>\n</ol>\n<div class=\"warn\">⚠️ この画面にはボタン類を表示していません。スクショ用です。</div>", "history": "<h3>📋 履歴タブの使い方</h3>\n<ol>\n<li>保存済みの週間スケジュールを一覧で確認</li>\n<li>「詳細」で内容を展開、「削除」で削除</li>\n</ol>\n<div class=\"warn\">⚠️ ここは閲覧・削除のみ。過去データの入力は管理者タブのメモインポートから。</div>", "admin": "<h3>⚙️ 管理者タブの使い方</h3>\n<ol>\n<li>各メンバーの前回任命日・経過日数を確認できる</li>\n<li>✏️ボタンで前回任命日を直接編集</li>\n<li>経過日数の色：赤=30日超 / オレンジ=14日超 / 緑=14日以内 / 未設定=最優先</li>\n<li>「対象外」ボタンで自動入力の選出から除外（休止中・脱退予定など）。もう一度タップで対象に戻す</li>\n<li>対象外の人は自動入力でスキップ。手動検索では半透明で選択可能</li>\n<li>「1名手動追加」で連盟員を追加（ランク選択あり）</li>\n<li>メモインポートで過去実績を一括登録。名前不一致はドロップダウンで紐付け</li>\n</ol>\n<div class=\"warn\">⚠️ メモインポートは過去実績のみ。未来日付は自動で弾きます。予定はスケジュールタブへ。</div>"};
+const HELP_CONTENT = {"schedule": "<h3>📅 スケジュールタブの使い方</h3>\n<ol>\n<li>毎週日〜土のどこかで来週分を作成する</li>\n<li>「来週」ボタンで来週の月曜日を自動セット</li>\n<li>「🔄 自動入力」で前回任命からの経過日数が長い順に、1日2名（1便目・2便目）ずつ計14名の車掌が自動でセット</li>\n<li>変更したい日は名前欄をタップ→検索して上書き（車掌を変えると翌日VIPも自動更新）</li>\n<li>各便の車掌は翌日の同じ便のVIPに自動セット（日曜の2名は翌週月曜のVIPに引き継ぎ）。同じ日の1便目の車掌が2便目のVIPになることはありません</li>\n<li>「保存して案内表示へ」で完了 → 案内表示タブでスクショして共有</li>\n</ol>\n<div class=\"warn\">⚠️ 予定を入力する場所はここ。メモインポートは過去の実績のみ受け付けます。</div>", "preview": "<h3>📸 案内表示タブの使い方</h3>\n<ol>\n<li>この画面をスクリーンショットして連盟チャットへ共有</li>\n<li>‹ › ボタンで過去・未来の週を切り替え</li>\n</ol>\n<div class=\"warn\">⚠️ この画面にはボタン類を表示していません。スクショ用です。</div>", "history": "<h3>📋 履歴タブの使い方</h3>\n<ol>\n<li>保存済みの週間スケジュールを一覧で確認</li>\n<li>「詳細」で内容を展開、「削除」で削除</li>\n</ol>\n<div class=\"warn\">⚠️ ここは閲覧・削除のみ。過去データの入力は管理者タブのメモインポートから。</div>", "admin": "<h3>⚙️ 管理者タブの使い方</h3>\n<ol>\n<li>各メンバーの前回任命日・経過日数を確認できる</li>\n<li>✏️ボタンで前回任命日を直接編集</li>\n<li>経過日数の色：赤=30日超 / オレンジ=14日超 / 緑=14日以内 / 未設定=最優先</li>\n<li>「対象外」ボタンで自動入力の選出から除外（休止中・脱退予定など）。もう一度タップで対象に戻す</li>\n<li>対象外の人は自動入力でスキップ。手動検索では半透明で選択可能</li>\n<li>「1名手動追加」で連盟員を追加（ランク選択あり）</li>\n<li>メモインポートで過去実績を一括登録。名前不一致はドロップダウンで紐付け</li>\n</ol>\n<div class=\"warn\">⚠️ メモインポートは過去実績のみ。未来日付は自動で弾きます。予定はスケジュールタブへ。</div>"};
 let helpOpen = false;
 
 function toggleHelp(ev) {
