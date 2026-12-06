@@ -593,8 +593,12 @@ function getVipCandidates(di, slot, selfId) {
   const mon = ws ? monOf(ws) : null;
 
   const lastVip = {};
+  // 直近の車掌・VIPどちらの経験も「最近やった」と数える
+  // 基本は車掌履歴の順（日数が長い人が先）。同じ場合のみVIP履歴で比較
+  const lastC = {};
+  Object.entries(S.conductorHistory||{}).forEach(([n,d]) => lastC[n] = d);
   Object.entries(S.vipHistory||{}).forEach(([n,d]) => lastVip[n] = d);
-  eachAssign((n, r, ds) => { if (r === 'v' && (!lastVip[n] || ds > lastVip[n])) lastVip[n] = ds; });
+  eachAssign((n, r, ds) => { const t = r === 'c' ? lastC : lastVip; if (!t[n] || ds > t[n]) t[n] = ds; });
 
   const todayCs = [gv(cId(0,di)), gv(cId(1,di))].filter(Boolean);
   // VIPs already used in other cells this week
@@ -615,7 +619,7 @@ function getVipCandidates(di, slot, selfId) {
     !assigned.has(m.name) &&
     (!weekC.has(m.name) || m.name === prevC0));
 
-  const sorted = [...eligible].sort((a,b) => elapsedDays(lastVip[b.name]) - elapsedDays(lastVip[a.name])).map(m => m.name);
+  const sorted = [...eligible].sort((a,b) => (elapsedDays(lastC[b.name]) - elapsedDays(lastC[a.name])) || (elapsedDays(lastVip[b.name]) - elapsedDays(lastVip[a.name]))).map(m => m.name);
 
   const prevConductor = di > 0 ? gv(cId(slot, di-1)) : (mon ? prevSunConductors(mon)[slot] : '');
   const recentLimit = Math.max(1, Math.floor(activeCount()/2));
@@ -733,6 +737,9 @@ function planWeek(mon, key) {
     if (!t[n] || ds > t[n]) t[n] = ds;
   }, key);
 
+  // fallback VIP ranking: last time as conductor OR VIP
+  const lastAny = {};
+  [lastDate, lastVipDate].forEach(o => Object.entries(o).forEach(([n,d]) => { if (!lastAny[n] || d > lastAny[n]) lastAny[n] = d; }));
   const isEx = n => S.excluded && S.excluded[n];
   const sorted = S.members.filter(m => !isEx(m.name))
     .sort((a,b) => elapsedDays(lastDate[b.name]) - elapsedDays(lastDate[a.name]))
@@ -748,7 +755,7 @@ function planWeek(mon, key) {
     const pool = S.members.map(m => m.name).filter(n => vipAvail(n, cs));
     const pref = pool.filter(n => !weekC.has(n));
     return (pref.length ? pref : pool)
-      .sort((a,b) => elapsedDays(lastVipDate[b]) - elapsedDays(lastVipDate[a]))[0] || '';
+      .sort((a,b) => (elapsedDays(lastDate[b]) - elapsedDays(lastDate[a])) || (elapsedDays(lastVipDate[b]) - elapsedDays(lastVipDate[a])))[0] || '';
   };
 
   for (let i = 0; i < 7; i++) {
