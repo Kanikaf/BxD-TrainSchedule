@@ -604,10 +604,16 @@ function getVipCandidates(di, slot, selfId) {
     if (id === selfId) continue;
     const v = gv(id); if (v) assigned.add(v);
   }
+  // this week's conductors are not substitute candidates (they get VIP via the base rule),
+  // except the previous day's same-train conductor (= the normal VIP)
+  const prevC0 = di > 0 ? gv(cId(slot, di-1)) : (mon ? prevSunConductors(mon)[slot] : '');
+  const weekC = new Set();
+  for (let j = 0; j < 7; j++) for (const k of [0,1]) { const c = gv(cId(k,j)); if (c) weekC.add(c); }
   const eligible = S.members.filter(m =>
     (!S.excluded || !S.excluded[m.name]) &&
     !todayCs.includes(m.name) &&
-    !assigned.has(m.name));
+    !assigned.has(m.name) &&
+    (!weekC.has(m.name) || m.name === prevC0));
 
   const sorted = [...eligible].sort((a,b) => elapsedDays(lastVip[b.name]) - elapsedDays(lastVip[a.name])).map(m => m.name);
 
@@ -636,6 +642,11 @@ function getConductorCandidates(di, slot, selfId) {
     const v = gv(id); if (v) used.add(v);
   }
   [gv(vId(0,di)), gv(vId(1,di))].forEach(v => { if (v) used.add(v); });
+  // people already VIP elsewhere this week (the next-day same-train VIP is the one being replaced)
+  for (let j = 0; j < 7; j++) for (const k of [0,1]) {
+    if (di < 6 && j === di+1 && k === slot) continue;
+    const v = gv(vId(k,j)); if (v) used.add(v);
+  }
   return S.members.filter(m => (!S.excluded || !S.excluded[m.name]) && !used.has(m.name))
     .sort((a,b) => elapsedDays(lastDate[b.name]) - elapsedDays(lastDate[a.name])).map(m => m.name);
 }
